@@ -7,5 +7,5 @@ var searchData=
   ['parseto2dvector_4',['parseTo2DVector',['../classCsv_1_1Parser.html#a339bf318f00fde1475e1f0eb7d79e570',1,'Csv::Parser']]],
   ['parsetoarray_5',['parseToArray',['../classCsv_1_1Parser.html#a3f2d6e882b4c69671ae714b54f989cd6',1,'Csv::Parser']]],
   ['parsetovectorcolumnmajor_6',['parseToVectorColumnMajor',['../classCsv_1_1Parser.html#a69738371c7b01bebbed598d17d0432f4',1,'Csv::Parser']]],
-  ['parsetovectorrowmajor_7',['parsetovectorrowmajor',['../classCsv_1_1Parser.html#a955b3fc146b97460a9f3c8d7a4ce036f',1,'Csv::Parser::parseToVectorRowMajor(std::string_view data, Vector &amp;values) const'],['../classCsv_1_1Parser.html#a12400e80691f38685e157bd2314dafea',1,'Csv::Parser::parseToVectorRowMajor(std::string_view data, Vector &amp;values, std::optional&lt; std::size_t &gt; rows_hint, std::optional&lt; std::size_t &gt; columns) const']]]
+  ['parsetovectorrowmajor_7',['parseToVectorRowMajor',['../classCsv_1_1Parser.html#a955b3fc146b97460a9f3c8d7a4ce036f',1,'Csv::Parser::parseToVectorRowMajor(std::string_view data, Vector &amp;values) const'],['../classCsv_1_1Parser.html#a12400e80691f38685e157bd2314dafea',1,'Csv::Parser::parseToVectorRowMajor(std::string_view data, Vector &amp;values, std::optional&lt; std::size_t &gt; rows_hint, std::optional&lt; std::size_t &gt; columns) const']]]
 ];

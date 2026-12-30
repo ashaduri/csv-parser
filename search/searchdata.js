@@ -6,7 +6,7 @@ var indexSectionsWithContent =
   3: "cgimprsuv",
   4: "cm",
   5: "cdersu",
-  6: "cp"
+  6: "12acdefilmnoprstuvw"
 };
 
 var indexSectionNames =
