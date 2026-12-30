@@ -19,6 +19,31 @@ using namespace std::string_literals;
 
 
 
+/// Policy which limits the number of stored cells
+struct MaxCellsPolicy : public Csv::LocaleAwareBehaviorPolicy {
+	[[nodiscard]] static constexpr std::size_t maxCells() noexcept
+	{
+		return 6;
+	}
+};
+
+
+/// Policy which does not inherit from the standard ones and does not define maxCells()
+struct NoMaxCellsPolicy {
+	[[nodiscard]] static constexpr bool useEmptyCellType() noexcept
+	{
+		return true;
+	}
+
+	template<typename CellT>
+	static CellT create(std::string_view cell, Csv::CellTypeHint hint)
+	{
+		return Csv::LocaleAwareBehaviorPolicy::create<CellT>(cell, hint);
+	}
+};
+
+
+
 TEST_CASE("CsvParserMatrix", "[csv][parser][matrix]")
 {
 	SECTION("MatrixInformation::matrixIndex works correctly") {
@@ -395,6 +420,143 @@ R"(11, -12
 
 
 
+	SECTION("maxCells() policy limits the number of stored cells") {
+		std::vector<double> matrix;
+		std::vector<std::vector<double>> matrix_2d;
+		Csv::Parser<MaxCellsPolicy> parser;
+
+		SECTION("data within the limit is accepted") {
+			REQUIRE_NOTHROW(parser.parseToVectorRowMajor("1,2,3\n4,5,6"sv, matrix));
+			REQUIRE(matrix.size() == 6);
+			REQUIRE_NOTHROW(parser.parseToVectorRowMajor("1,2,3,4,5,6"sv, matrix));
+			REQUIRE(matrix.size() == 6);
+			REQUIRE_NOTHROW(parser.parseToVectorColumnMajor("1,2,3\n4,5,6"sv, matrix, 2, std::nullopt));
+			REQUIRE(matrix.size() == 6);
+			REQUIRE_NOTHROW(parser.parseTo2DVector("1,2,3\n4,5,6"sv, matrix_2d));
+			REQUIRE(matrix_2d.size() == 3);
+		}
+		SECTION("row major") {
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2,3,4,5,6,7"sv, matrix), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2,3\n4\n5"sv, matrix), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1"sv, matrix, std::nullopt, 7), Csv::ParseError);
+		}
+		SECTION("column major") {
+			REQUIRE_THROWS_AS(parser.parseToVectorColumnMajor("1,2,3,4"sv, matrix, 2, std::nullopt), Csv::ParseError);
+		}
+		SECTION("2D vector, padding is counted") {
+			REQUIRE_THROWS_AS(parser.parseTo2DVector("1\n2\n3\n4,5"sv, matrix_2d), Csv::ParseError);
+		}
+		SECTION("excessive hints are ignored") {
+			const auto huge = std::numeric_limits<std::size_t>::max() / 2;
+			REQUIRE_NOTHROW(parser.parseToVectorRowMajor("1,2\n3,4"sv, matrix, huge, 2));
+			REQUIRE_NOTHROW(parser.parseToVectorRowMajor("1,2\n3,4"sv, matrix, huge, std::nullopt));
+			REQUIRE_NOTHROW(parser.parseToVectorColumnMajor("1,2\n3,4"sv, matrix, 2, huge));
+		}
+		SECTION("exception object is correct") {
+			try {
+				parser.parseToVectorRowMajor("1,2,3\n4,5,6\n7,8,9"sv, matrix);
+				FAIL("ParseError was not thrown");
+			}
+			catch (Csv::ParseError& ex) {
+				REQUIRE(ex.row() == 2);
+				REQUIRE(ex.column() == 0);
+			}
+		}
+		SECTION("policies without maxCells() are unlimited") {
+			Csv::Parser<NoMaxCellsPolicy> unlimited_parser;
+			REQUIRE_NOTHROW(unlimited_parser.parseToVectorRowMajor("1,2,3\n4,5,6\n7,8,9"sv, matrix));
+			REQUIRE(matrix.size() == 9);
+		}
+	}
+
+
+	SECTION("single row has correct dimensions (row major)") {
+		std::vector<double> matrix;
+		Csv::Parser parser;
+		Csv::MatrixInformation info;
+
+		for (auto data : {"1,2,3"sv, "1,2,3\n"sv}) {
+			REQUIRE_NOTHROW(info = parser.parseToVectorRowMajor(data, matrix));
+			REQUIRE(matrix == std::vector<double>{1., 2., 3.});
+			REQUIRE(info.getRows() == 1);
+			REQUIRE(info.getColumns() == 3);
+		}
+	}
+
+
+	SECTION("cells missing from the data are value-initialized in arrays") {
+		Csv::Parser parser;
+
+		REQUIRE(parser.parseToArray<2, 2, double>("1"sv, Csv::MatrixOrder::RowMajor)
+				== std::array<double, 4>{1., 0., 0., 0.});
+		REQUIRE(parser.parseToArray<2, 2, double>("1,2\n3"sv, Csv::MatrixOrder::ColumnMajor)
+				== std::array<double, 4>{1., 3., 2., 0.});
+
+		const auto matrix = parser.parseTo2DArray<2, 2, double>("1,2\n3"sv);
+		REQUIRE(matrix[0] == std::array<double, 2>{1., 3.});
+		REQUIRE(matrix[1] == std::array<double, 2>{2., 0.});
+	}
+
+
+	SECTION("reports parse error when data does not fit the matrix") {
+		std::vector<double> matrix;
+		Csv::Parser parser;
+
+		SECTION("row major, automatic columns, second row is longer") {
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1\n1,2,3,4,5,6,7,8"sv, matrix), Csv::ParseError);
+		}
+		SECTION("row major, automatic columns, later row is longer") {
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2\n3,4\n5,6,7"sv, matrix), Csv::ParseError);
+		}
+		SECTION("row major, automatic columns, trailing comma adds a cell") {
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2\n3,4,\n"sv, matrix), Csv::ParseError);
+		}
+		SECTION("row major, explicit columns") {
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2,3"sv, matrix, std::nullopt, 2), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1,2\n3,4,5"sv, matrix, 2, 2), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorRowMajor("1"sv, matrix, std::nullopt, 0), Csv::ParseError);
+		}
+		SECTION("row major, shorter rows are still accepted") {
+			Csv::MatrixInformation info;
+			REQUIRE_NOTHROW(info = parser.parseToVectorRowMajor("1,2,3\n4\n5,6"sv, matrix));
+			REQUIRE(matrix == std::vector<double>{1., 2., 3., 4., 0., 0., 5., 6., 0.});
+			REQUIRE(info.getRows() == 3);
+			REQUIRE(info.getColumns() == 3);
+		}
+		SECTION("column major, too many rows") {
+			constexpr std::string_view data = "1,2\n3,4\n5,6\n7,8"sv;
+			REQUIRE_THROWS_AS(parser.parseToVectorColumnMajor(data, matrix, 2, std::nullopt), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorColumnMajor(data, matrix, 2, 2), Csv::ParseError);
+			REQUIRE_THROWS_AS(parser.parseToVectorColumnMajor(data, matrix, 0, std::nullopt), Csv::ParseError);
+		}
+		SECTION("arrays, too many rows") {
+			constexpr std::string_view data = "1,2\n3,4\n5,6\n7,8"sv;
+			REQUIRE_THROWS_AS((parser.parseToArray<2, 2, double>(data, Csv::MatrixOrder::RowMajor)), Csv::ParseError);
+			REQUIRE_THROWS_AS((parser.parseToArray<2, 2, double>(data, Csv::MatrixOrder::ColumnMajor)), Csv::ParseError);
+			REQUIRE_THROWS_AS((parser.parseTo2DArray<2, 2, double>(data)), Csv::ParseError);
+		}
+		SECTION("arrays, too many columns") {
+			constexpr std::string_view data = "1,2,3\n4,5,6"sv;
+			REQUIRE_THROWS_AS((parser.parseToArray<2, 2, double>(data, Csv::MatrixOrder::RowMajor)), Csv::ParseError);
+			REQUIRE_THROWS_AS((parser.parseToArray<2, 2, double>(data, Csv::MatrixOrder::ColumnMajor)), Csv::ParseError);
+			REQUIRE_THROWS_AS((parser.parseTo2DArray<2, 2, double>(data)), Csv::ParseError);
+		}
+		SECTION("exception object is correct") {
+			matrix = {42.};
+			try {
+				parser.parseToVectorRowMajor("1,2\n3,4\n5,6,7"sv, matrix);
+				FAIL("ParseError was not thrown");
+			}
+			catch (Csv::ParseError& ex) {
+				REQUIRE(ex.row() == 2);
+				REQUIRE(ex.column() == 2);
+			}
+			REQUIRE(matrix == std::vector<double>{42.});  // output is unchanged on error
+		}
+	}
+
+
+
 	SECTION("supports constexpr with 1D array (column-major)") {
 		constexpr std::string_view data =
 R"(abc, "def"
@@ -440,6 +602,20 @@ R"(abc, "def"
 
 	// Compile-time parsing of integers requires C++23.
 #if __cplusplus >= 202300L
+
+	SECTION("supports constexpr integral arrays with missing cells") {
+		constexpr Csv::Parser<Csv::LocaleUnawareBehaviorPolicy> parser;
+
+		// Reading an uninitialized element is not a constant expression (not all compilers diagnose this).
+		constexpr auto matrix = parser.parseToArray<2, 2, int>("1,2\n3"sv, Csv::MatrixOrder::RowMajor);
+		static_assert(matrix[2] == 3);
+		static_assert(matrix[3] == 0);
+
+		constexpr auto matrix_2d = parser.parseTo2DArray<2, 2, int>("1,2\n3"sv);
+		static_assert(matrix_2d[0][1] == 3);
+		static_assert(matrix_2d[1][1] == 0);
+	}
+
 
 	SECTION("supports constexpr integral flat matrix, row major") {
 		constexpr std::string_view data =

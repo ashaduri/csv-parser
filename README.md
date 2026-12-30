@@ -260,6 +260,28 @@ nan, inf)";
 ```
 
 
+### Parsing Untrusted Data
+
+When storing data in vectors, shorter rows and columns are padded to form a matrix. This means that a small file with
+a very long row and many short ones can require a large amount of memory. To limit this, create a custom policy with
+the maximum number of cells. `Csv::ParseError` is thrown if the limit is exceeded. There is no limit by default.
+
+#### Example:
+```cpp
+#include "csv_parser.h"
+
+// Custom policy which limits the number of stored cells.
+struct LimitedPolicy : Csv::LocaleAwareBehaviorPolicy {
+	[[nodiscard]] static constexpr std::size_t maxCells() noexcept
+	{
+		return 1'000'000;
+	}
+};
+
+Csv::Parser<LimitedPolicy> parser;
+```
+
+
 ## Copyright
 
 Copyright: Alexander Shaduri <ashaduri@gmail.com>   

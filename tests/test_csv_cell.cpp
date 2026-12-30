@@ -170,6 +170,13 @@ TEST_CASE("CsvCellClasses", "[csv][parser][cell]")
 	}
 
 
+	SECTION("CellStringBuffer checks its size when quotes are not consecutive") {
+		// The parser never produces such cells, but the buffer can be constructed directly.
+		REQUIRE_THROWS_AS(Csv::CellStringBuffer<4>("a\"b\"c"sv, true), std::out_of_range);
+		REQUIRE(Csv::CellStringBuffer<5>("a\"b\"c"sv, true).getStringView() == "a\"b\"c"sv);
+	}
+
+
 	SECTION("CellStringValue supports different data") {
 		std::vector<std::vector<Csv::CellStringValue>> cell_values;
 

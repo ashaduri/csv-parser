@@ -91,7 +91,7 @@ class Parser {
 		/// \tparam Vector2D A 2D vector type, e.g. `std::vector<std::vector<CellReference>>`, deduced automatically.
 		/// \param data Full CSV string data.
 		/// \param[out] values An empty 2D vector to store the data in.
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \throws ParseError An exception is thrown on parse error, or if BehaviorPolicy::maxCells() is exceeded.
 		///
 		/// Example:
 		/// \include example_runtime.cpp
@@ -105,8 +105,10 @@ class Parser {
 		/// \tparam columns Number of columns
 		/// \tparam Cell Type of cell in array, e.g. CellStringReference. Must be constexpr-compatible.
 		/// \param data Full CSV string data.
-		/// \return `std::array<std::array<Cell, rows>, columns>`
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \return `std::array<std::array<Cell, rows>, columns>`. Cells missing from the data are value-initialized
+		/// (0 for numeric types).
+		/// \throws ParseError An exception is thrown on parse error, or if the data has more than
+		/// `rows` rows or `columns` columns.
 		///
 		/// Example:
 		/// \include example_compiletime.cpp
@@ -120,7 +122,8 @@ class Parser {
 		/// \param data Full CSV string data.
 		/// \param[out] values A flat (empty) matrix. This will be resized automatically.
 		/// \return Matrix information
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \throws ParseError An exception is thrown on parse error, if any row has more cells than the first row,
+		/// or if BehaviorPolicy::maxCells() is exceeded.
 		///
 		/// Example:
 		/// \include example_runtime_numeric.cpp
@@ -135,7 +138,8 @@ class Parser {
 		/// \param rows_hint `std::nullopt`, or the number of rows which will help with optimizing allocations.
 		/// \param columns The number of columns. If `std::nullopt`, the number of columns is determined automatically.
 		/// \return Matrix information
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \throws ParseError An exception is thrown on parse error, if any row has more cells than `columns`
+		/// (or than the first row, if `columns` is `std::nullopt`), or if BehaviorPolicy::maxCells() is exceeded.
 		template<typename Vector>
 		constexpr MatrixInformation parseToVectorRowMajor(std::string_view data, Vector& values,
 				std::optional<std::size_t> rows_hint, std::optional<std::size_t> columns) const;
@@ -148,7 +152,8 @@ class Parser {
 		/// \param rows The number of rows, required. It is needed to calculate offsets in output container.
 		/// \param columns_hint `std::nullopt`, or the number of columns which will help with optimizing allocations.
 		/// \return Matrix information
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \throws ParseError An exception is thrown on parse error, if the data has more than `rows` rows,
+		/// or if BehaviorPolicy::maxCells() is exceeded.
 		template<typename Vector>
 		constexpr MatrixInformation parseToVectorColumnMajor(std::string_view data, Vector& values,
 				std::size_t rows, std::optional<std::size_t> columns_hint) const;
@@ -161,8 +166,10 @@ class Parser {
 		/// \tparam Cell Type of cell in array, e.g. CellStringReference. Must be constexpr-compatible.
 		/// \param data Full CSV string data.
 		/// \param order Matrix element order (RowMajor or ColumnMajor).
-		/// \return `std::array<Cell, rows*columns>`
-		/// \throws ParseError An exception is thrown on parse error.
+		/// \return `std::array<Cell, rows*columns>`. Cells missing from the data are value-initialized
+		/// (0 for numeric types).
+		/// \throws ParseError An exception is thrown on parse error, or if the data has more than
+		/// `rows` rows or `columns` columns.
 		template<std::size_t rows, std::size_t columns, typename Cell = CellStringReference>
 		constexpr auto parseToArray(std::string_view data, MatrixOrder order) const;
 
@@ -248,6 +255,14 @@ class Parser {
 				const std::string_view& data, std::size_t pos)
 		{
 			return peek(data, pos, 0);
+		}
+
+
+		/// Check whether a matrix of this size is within the limit set by BehaviorPolicy::maxCells().
+		[[nodiscard]] static constexpr bool isWithinCellLimit(std::size_t rows, std::size_t columns)
+		{
+			// Avoid overflow in (rows * columns)
+			return rows == 0 || columns <= internal::PolicyMaxCells<BehaviorPolicy>::value / rows;
 		}
 
 
@@ -484,13 +499,19 @@ template<typename Vector2D>
 constexpr void Parser<BehaviorPolicy>::parseTo2DVector(std::string_view data, Vector2D& values) const
 {
 	Vector2D parsed_values;
+	std::size_t total_cells = 0;
 	parse(data,
-			[&parsed_values](std::size_t row, std::size_t column, std::string_view cell_data, CellTypeHint hint)
+			[&parsed_values, &total_cells](std::size_t row, std::size_t column, std::string_view cell_data, CellTypeHint hint)
 		{
 			if (parsed_values.size() < (column + 1)) {
 				parsed_values.resize(column + 1);
 			}
 			if (parsed_values[column].size() < (row + 1)) {
+				const std::size_t added_cells = (row + 1) - parsed_values[column].size();
+				if (added_cells > internal::PolicyMaxCells<BehaviorPolicy>::value - total_cells) {
+					throw ParseError(row, column);
+				}
+				total_cells += added_cells;
 				parsed_values[column].resize(row + 1);
 			}
 			parsed_values[column][row] =
@@ -506,13 +527,16 @@ template<typename BehaviorPolicy>
 template<std::size_t rows, std::size_t columns, typename Cell>
 constexpr auto Parser<BehaviorPolicy>::parseTo2DArray(std::string_view data) const
 {
-	std::array<std::array<Cell, rows>, columns> matrix;
+	std::array<std::array<Cell, rows>, columns> matrix = { };
 
 	parse(data,
 		[&matrix](std::size_t row, std::size_t column,
 				std::string_view cell_data, Csv::CellTypeHint hint)
 				constexpr
 		{
+			if (row >= rows || column >= columns) {
+				throw ParseError(row, column);
+			}
 			matrix[column][row] = BehaviorPolicy::template create<Cell>(cell_data, hint);
 		}
 	);
@@ -537,7 +561,7 @@ constexpr MatrixInformation Parser<BehaviorPolicy>::parseToVectorRowMajor(std::s
 		std::optional<std::size_t> rows_hint, std::optional<std::size_t> columns) const
 {
 	Vector parsed_values;
-	if (rows_hint.has_value() && columns.has_value()) {
+	if (rows_hint.has_value() && columns.has_value() && isWithinCellLimit(rows_hint.value(), columns.value())) {
 		parsed_values.reserve(rows_hint.value() * columns.value());
 	}
 
@@ -557,17 +581,27 @@ constexpr MatrixInformation Parser<BehaviorPolicy>::parseToVectorRowMajor(std::s
 			if (unknown_columns) {
 				if (row == 0) {
 					read_columns = column + 1;
+					if (!isWithinCellLimit(1, read_columns)) {
+						throw ParseError(row, column);
+					}
 					parsed_values.resize(read_columns);
 				} else if (row == 1) {
 					unknown_columns = false;
 					info.setColumns(read_columns);
-					if (rows_hint.has_value()) {
+					if (rows_hint.has_value() && isWithinCellLimit(rows_hint.value(), info.getColumns())) {
 						parsed_values.reserve(rows_hint.value() * info.getColumns());
 					}
 				}
 			}
 
 			if (!unknown_columns) {
+				// An extra cell would be written past the end of the vector.
+				if (column >= info.getColumns()) {
+					throw ParseError(row, column);
+				}
+				if (!isWithinCellLimit(row + 1, info.getColumns())) {
+					throw ParseError(row, column);
+				}
 				if (parsed_values.size() < ((row + 1) * info.getColumns())) {
 					parsed_values.resize((row + 1) * info.getColumns());
 				}
@@ -584,6 +618,10 @@ constexpr MatrixInformation Parser<BehaviorPolicy>::parseToVectorRowMajor(std::s
 		return empty_info;
 	}
 
+	// If there was only one row, the number of columns has not been set yet.
+	if (unknown_columns) {
+		info.setColumns(read_columns);
+	}
 	info.setRows(info.getColumns() == 0 ? 0 : (values.size() / info.getColumns()));
 
 	return info;
@@ -597,7 +635,7 @@ constexpr MatrixInformation Parser<BehaviorPolicy>::parseToVectorColumnMajor(std
 		std::size_t rows, std::optional<std::size_t> columns_hint) const
 {
 	Vector parsed_values;
-	if (columns_hint.has_value()) {
+	if (columns_hint.has_value() && isWithinCellLimit(rows, columns_hint.value())) {
 		parsed_values.reserve(columns_hint.value() * rows);
 	}
 
@@ -608,6 +646,13 @@ constexpr MatrixInformation Parser<BehaviorPolicy>::parseToVectorColumnMajor(std
 	parse(data,
 			[&](std::size_t row, std::size_t column, std::string_view cell_data, [[maybe_unused]] CellTypeHint hint)
 		{
+			// An extra row would be written into the next column, or past the end of the vector.
+			if (row >= rows) {
+				throw ParseError(row, column);
+			}
+			if (!isWithinCellLimit(rows, column + 1)) {
+				throw ParseError(row, column);
+			}
 			if (parsed_values.size() < ((column + 1) * rows)) {
 				parsed_values.resize((column + 1) * rows);
 			}
@@ -634,13 +679,16 @@ template<typename BehaviorPolicy>
 template<std::size_t rows, std::size_t columns, typename Cell>
 constexpr auto Parser<BehaviorPolicy>::parseToArray(std::string_view data, MatrixOrder order) const
 {
-	std::array<Cell, rows * columns> matrix;
+	std::array<Cell, rows * columns> matrix = { };
 
 	parse(data,
 		[&matrix, order](std::size_t row, std::size_t column,
 				std::string_view cell_data, Csv::CellTypeHint hint)
 				constexpr
 		{
+			if (row >= rows || column >= columns) {
+				throw ParseError(row, column);
+			}
 			matrix[MatrixInformation::matrixIndex(row, column, rows, columns, order)] =
 					BehaviorPolicy::template create<Cell>(cell_data, hint);
 		}

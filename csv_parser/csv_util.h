@@ -11,6 +11,7 @@ License: Zlib
 #include <optional>
 #include <algorithm>
 #include <charconv>
+#include <type_traits>
 
 
 /**
@@ -48,6 +49,7 @@ inline constexpr std::size_t getCleanStringSize(std::string_view uncollapsed_vie
 /// Try to read a numeric value from string data.
 /// Unless the string data completely represents a serialized int/float/double/..., `std::nullopt` is returned.
 /// \note This function is locale-dependent.
+/// \note Negative values are treated as a parse failure when Number is an unsigned type.
 /// \tparam Number Type of number to read, e.g. int, float, double, etc.
 /// \param cell String data to parse, with optional whitespace on one or both sides.
 /// \return Parsed number or `std::nullopt` if parsing failed.
@@ -103,16 +105,16 @@ std::string cleanString(std::string_view view)
 
 constexpr std::size_t getCleanStringSize(std::string_view uncollapsed_view)
 {
-	// Count the number of quotes in the string. Since quotes are doubled,
-	// subtract half.
-	// std::count is not constexpr in C++17, so we have to do it manually.
-	std::size_t quote_count = 0;
-	for (char c : uncollapsed_view) {
-		if (c == '\"') {
-			++quote_count;
+	// Count the characters the same way cleanString() does. Only consecutive quotes are collapsed,
+	// so the total number of quotes is not enough to determine the size.
+	std::size_t clean_size = 0;
+	for (std::size_t pos = 0; pos < uncollapsed_view.size(); ++pos) {
+		++clean_size;
+		if (uncollapsed_view[pos] == '\"' && (pos + 1) < uncollapsed_view.size() && uncollapsed_view[pos + 1] == '\"') {
+			++pos;
 		}
 	}
-	return uncollapsed_view.size() - (quote_count / 2);
+	return clean_size;
 }
 
 
@@ -131,6 +133,13 @@ std::optional<Number> readNumberLocale(std::string_view cell)
 	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
 		return static_cast<char>(std::tolower(c));
 	});
+
+	// std::stoul() and std::stoull() accept negative values and wrap them around, so reject them here.
+	if constexpr(std::is_unsigned_v<Number>) {
+		if (s.find('-') != std::string::npos) {
+			return std::nullopt;
+		}
+	}
 
 	std::optional<Number> numeric_value;
 	// Use locale-aware conversion functions to parse the number.

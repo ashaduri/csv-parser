@@ -29,6 +29,13 @@ TEST_CASE("CsvUtilities", "[csv][util]")
 	}
 
 
+	SECTION("getCleanStringSize() matches cleanString()") {
+		for (auto view : {""sv, "abc"sv, "\""sv, "\"\""sv, "\"\"\""sv, "\"\"\"\""sv, "a\"\"b"sv, "a\"b\"c"sv, "\"a\"\"\"b\""sv}) {
+			REQUIRE(Csv::getCleanStringSize(view) == Csv::cleanString(view).size());
+		}
+	}
+
+
 	SECTION("vector2DValue() performs as expected") {
 		std::vector<std::vector<double>> v = {
 				{11., 21., 31.},  // column 0
@@ -84,6 +91,14 @@ TEST_CASE("CsvUtilities", "[csv][util]")
 		REQUIRE_FALSE(Csv::readNumberLocale<std::uint64_t>("-5e+6"sv).has_value());
 		REQUIRE_FALSE(Csv::readNumberLocale<std::uint64_t>("-Inf"sv).has_value());
 		REQUIRE_FALSE(Csv::readNumberLocale<std::uint64_t>("nan"sv).has_value());
+
+		// Negative values must not wrap around in unsigned types
+		REQUIRE_FALSE(Csv::readNumberLocale<std::uint64_t>("-1"sv).has_value());
+		REQUIRE_FALSE(Csv::readNumberLocale<std::uint64_t>(" \t-1 "sv).has_value());
+		REQUIRE_FALSE(Csv::readNumberLocale<unsigned long int>("-1"sv).has_value());
+		REQUIRE_FALSE(Csv::readNumberLocale<unsigned long long int>("-1"sv).has_value());
+		REQUIRE(Csv::readNumberLocale<std::uint64_t>("18446744073709551615"sv) == std::numeric_limits<std::uint64_t>::max());
+		REQUIRE(Csv::readNumberLocale<std::int64_t>("-1"sv) == -1);
 	}
 
 

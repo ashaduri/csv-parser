@@ -205,12 +205,37 @@ nan, inf)";
 */
 
 
+// Custom policy which limits the number of stored cells.
+struct LimitedPolicy : Csv::LocaleAwareBehaviorPolicy {
+	[[nodiscard]] static constexpr std::size_t maxCells() noexcept
+	{
+		return 1'000'000;
+	}
+};
+
+
+int readmeExampleUntrustedData()
+{
+	Csv::Parser<LimitedPolicy> parser;
+	std::vector<double> matrix_data;
+	try {
+		parser.parseToVectorRowMajor("11,12,13\n21,22,23", matrix_data);
+	}
+	catch(Csv::ParseError& ex) {
+		std::cerr << "CSV parse error: " << ex.what() << std::endl;
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
+
 
 int main()
 {
 	bool success = true;
 	success = (readmeExampleRuntimeParsing2D() == EXIT_SUCCESS) && success;
 	success = (readmeExampleRuntimeParsing1D() == EXIT_SUCCESS) && success;
+	success = (readmeExampleUntrustedData() == EXIT_SUCCESS) && success;
 
 	readmeExampleCompiletimeParsing2D();  // If it compiles, it's successful
 

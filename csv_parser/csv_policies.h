@@ -12,6 +12,7 @@ License: Zlib
 #include <string_view>
 #include <type_traits>
 #include <limits>
+#include <cstddef>
 
 
 /**
@@ -22,6 +23,26 @@ License: Zlib
 
 
 namespace Csv {
+
+
+namespace internal {
+
+	/// Helper to get BehaviorPolicy::maxCells(). This version is used if the policy does not define it.
+	/// \private
+	template<typename BehaviorPolicy, typename = void>
+	struct PolicyMaxCells {
+		static constexpr std::size_t value = std::numeric_limits<std::size_t>::max();
+	};
+
+	/// Helper to get BehaviorPolicy::maxCells(). This checks only for the presence of the member, so that declaring it
+	/// incorrectly (e.g. as a variable) is a compile-time error, as opposed to the limit being silently ignored.
+	/// \private
+	template<typename BehaviorPolicy>
+	struct PolicyMaxCells<BehaviorPolicy, std::void_t<decltype(&BehaviorPolicy::maxCells)>> {
+		static constexpr std::size_t value = BehaviorPolicy::maxCells();
+	};
+
+}
 
 
 /// This policy controls the behavior of the parser.
@@ -35,6 +56,18 @@ struct LocaleAwareBehaviorPolicy {
 	[[nodiscard]] static constexpr bool useEmptyCellType() noexcept
 	{
 		return true;
+	}
+
+
+	/// Maximum number of cells the parser may store in dynamically sized containers (parseTo2DVector(),
+	/// parseToVectorRowMajor(), parseToVectorColumnMajor()), including the cells added as padding for shorter
+	/// rows and columns. ParseError is thrown if the limit is exceeded.
+	/// Because of the padding, a small file can require a large amount of memory, so it is recommended to set
+	/// this limit when parsing untrusted data.
+	/// Default: unlimited.
+	[[nodiscard]] static constexpr std::size_t maxCells() noexcept
+	{
+		return std::numeric_limits<std::size_t>::max();
 	}
 
 
@@ -78,6 +111,18 @@ struct LocaleUnawareBehaviorPolicy {
 	[[nodiscard]] static constexpr bool useEmptyCellType() noexcept
 	{
 		return true;
+	}
+
+
+	/// Maximum number of cells the parser may store in dynamically sized containers (parseTo2DVector(),
+	/// parseToVectorRowMajor(), parseToVectorColumnMajor()), including the cells added as padding for shorter
+	/// rows and columns. ParseError is thrown if the limit is exceeded.
+	/// Because of the padding, a small file can require a large amount of memory, so it is recommended to set
+	/// this limit when parsing untrusted data.
+	/// Default: unlimited.
+	[[nodiscard]] static constexpr std::size_t maxCells() noexcept
+	{
+		return std::numeric_limits<std::size_t>::max();
 	}
 
 
